@@ -178,7 +178,13 @@
     }
     if(!m.startedAt)m.startedAt=Date.now()-m.elapsed*1000;
     if(m&&m.home&&m.away){
-      try{if(typeof introStep!=='undefined'&&introStep===0){introStep=1;menuScreen='game';tab='game';needsRender=true}}catch(e){}
+      try{
+        if(typeof introStep!=='undefined'&&introStep===0)introStep=1;
+        // A restored live match must reopen the match screen even when the
+        // career onboarding step is already complete.
+        if(typeof menuScreen!=='undefined'&&menuScreen!=='game'){menuScreen='game';needsRender=true;}
+        if(typeof tab!=='undefined'&&tab!=='game'){tab='game';needsRender=true;}
+      }catch(e){}
     }
     // A persisted live-match object is not enough: a WebView reload also needs
     // the match-only DOM (including #j90MatchCanvas) to be rebuilt.
