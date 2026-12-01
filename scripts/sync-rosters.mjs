@@ -348,16 +348,51 @@ function findStatic(map,name){
   hits.sort((a,b)=>a.diff-b.diff||a.key.length-b.key.length);
   return hits[0]?.val||null;
 }
+let sportsDbLastRequestAt=0;
+async function sportsDbFetchJson(url,ms=12000){
+  const minInterval=2500;
+  for(let attempt=0;attempt<4;attempt++){
+    const wait=minInterval-(Date.now()-sportsDbLastRequestAt);
+    if(wait>0)await sleep(wait);
+    sportsDbLastRequestAt=Date.now();
+
+    const controller=new AbortController();
+    const timer=setTimeout(()=>controller.abort(),ms);
+    try{
+      const res=await fetch(url,{
+        headers:{'User-Agent':UA,'Accept':'application/json,text/plain,*/*'},
+        redirect:'follow',
+        signal:controller.signal
+      });
+      if(res.status===429){
+        if(attempt===3)throw new Error('HTTP 429 após 4 tentativas');
+        const retryAfter=Number(res.headers.get('retry-after'));
+        const delay=Number.isFinite(retryAfter)&&retryAfter>0
+          ?Math.min(60000,Math.max(3000,retryAfter*1000))
+          :Math.min(30000,5000*Math.pow(2,attempt));
+        console.warn('TheSportsDB limitou requisições; nova tentativa em '+Math.ceil(delay/1000)+'s');
+        await sleep(delay);
+        continue;
+      }
+      if(!res.ok)throw new Error('HTTP '+res.status);
+      return await res.json();
+    }finally{
+      clearTimeout(timer);
+    }
+  }
+  throw new Error('TheSportsDB indisponível após tentativas.');
+}
+
 async function sportsDbRoster(name){
   const queries=candidateNames(name);
   for(const q of queries){
     try{
-      const search=await fetchJson('https://www.thesportsdb.com/api/v1/json/123/searchteams.php?t='+encodeURIComponent(q),12000);
+      const search=await sportsDbFetchJson('https://www.thesportsdb.com/api/v1/json/123/searchteams.php?t='+encodeURIComponent(q),12000);
       const teams=Array.isArray(search?.teams)?search.teams:[];
       const team=teams.find(t=>String(t?.strSport||'Soccer').toLowerCase()==='soccer')||teams[0];
       if(!team?.idTeam)continue;
       await sleep(1250);
-      const players=await fetchJson('https://www.thesportsdb.com/api/v1/json/123/lookup_all_players.php?id='+encodeURIComponent(team.idTeam),12000);
+      const players=await sportsDbFetchJson('https://www.thesportsdb.com/api/v1/json/123/lookup_all_players.php?id='+encodeURIComponent(team.idTeam),12000);
       const list=Array.isArray(players?.player)?players.player:[];
       const out=[],seen=new Set();
       for(const p of list){
@@ -367,7 +402,10 @@ async function sportsDbRoster(name){
         out.push({name:display,position:String(p?.strPosition||'Jogador'),number:p?.strNumber?String(p.strNumber):null,age:null,nationality:String(p?.strNationality||p?.strCountry||'')});
       }
       if(out.length>=8)return {source:'TheSportsDB',sourceName:String(team.strTeam||name),players:out};
-    }catch(error){console.warn('fallback '+name+' | '+String(error?.message||error));}
+    }catch(error){
+      console.warn('fallback '+name+' | '+String(error?.message||error));
+      if(/HTTP 429/.test(String(error?.message||error)))return null;
+    }
     await sleep(1250);
   }
   return null;
@@ -376,6 +414,31 @@ async function sportsDbRoster(name){
 const source=readFileSync(INDEX,'utf8');
 const teams=gameTeams(source);
 const staticMap=new Map();
+
+// Reuse only recent, valid rosters restored from the CI cache. Fresh sources below
+// overwrite these entries; the cache is a resilience layer, not the source of truth.
+const CACHE_MAX_AGE_MS=14*24*60*60*1000;
+if(existsSync(OUT)){
+  try{
+    const cached=JSON.parse(readFileSync(OUT,'utf8'));
+    let restored=0;
+    for(const [name,record] of Object.entries(cached||{})){
+      const players=Array.isArray(record?.players)?record.players:[];
+      const fetchedAt=Date.parse(record?.fetchedAt||'');
+      if(players.length<8||!Number.isFinite(fetchedAt)||Date.now()-fetchedAt>CACHE_MAX_AGE_MS)continue;
+      staticMap.set(norm(name),{
+        ...record,
+        source:'cache: '+String(record.source||'previous build'),
+        sourceName:String(record.sourceName||name),
+        players
+      });
+      restored++;
+    }
+    if(restored)console.log('Cache de elencos restaurado: '+restored+' times');
+  }catch(e){
+    console.warn('Cache de elencos inválido, reconstruindo do zero: '+e.message);
+  }
+}
 console.log('Elencos a sincronizar: '+teams.length);
 
 const euroResults=await Promise.all(Object.entries(STATIC_EURO).map(async ([label,url])=>{
@@ -407,7 +470,7 @@ const pending=[];
 for(const name of teams){
   const hit=findStatic(staticMap,name);
   if(hit&&hit.players.length){
-    next[name]={...hit,fetchedAt:new Date().toISOString()};
+    next[name]={...hit,fetchedAt:hit.fetchedAt||new Date().toISOString()};
     console.log('STATIC '+name+' | '+hit.players.length+' jogadores | '+hit.source);
   }else pending.push(name);
 }
