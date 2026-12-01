@@ -4,14 +4,10 @@ concurrency:
   group: jornada90-release-pipeline
   cancel-in-progress: false
 
+# Full 1.15 GiB release preflight is intentionally manual.
+# The regular build workflow already runs on push/PR and syncs rosters.
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - release/jornada90-vic-launch
-  pull_request:
-    branches:
-      - release/jornada90-vic-launch
 
 permissions:
   contents: read
