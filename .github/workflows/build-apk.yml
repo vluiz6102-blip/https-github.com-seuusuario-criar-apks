@@ -57,6 +57,14 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-node22-npm-
 
+      - name: Restaurar cache recente de elencos
+        uses: actions/cache@v5
+        with:
+          path: data/rosters.json
+          key: j90-rosters-${{ hashFiles('index.html') }}
+          restore-keys: |
+            j90-rosters-
+
       - name: Configurar Java
         uses: actions/setup-java@v6
         with:
