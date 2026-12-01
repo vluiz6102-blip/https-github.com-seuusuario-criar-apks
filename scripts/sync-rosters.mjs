@@ -47,6 +47,8 @@ const ALIASES={
   'Moreirense':['Moreirense FC'],
   'Casa Pia':['Casa Pia AC'],
   'Betis':['Real Betis'],
+  'Racing':['Racing Club'],
+  'Nacional':['Club Nacional de Football'],
   'Atlético de Madrid':['Atletico Madrid','Atlético de Madrid'],
   'Athletic Bilbao':['Athletic Club'],
   'Al-Hilal':['Al Hilal'],
@@ -296,17 +298,21 @@ async function addEspnDirectTeams(map,names){
 }
 
 async function addEspnLeague(map,league,gameNames){
+  const strictMatch=new Set(['Racing','Nacional','São Bernardo']);
   try{
     const payload=await fetchJson(ESPN_BASE+'/sports/soccer/'+league+'/teams?limit=100',20000);
     const sourceTeams=espnTeamObjects(payload);
     for(const target of gameNames){
+      // A team already resolved from an earlier, higher-priority league must
+      // never be overwritten by a similarly named club from another country.
+      if(map.has(norm(target)))continue;
       const aliases=candidateNames(target).map(norm);
       const getNames=t=>[t.displayName,t.name,t.shortDisplayName,t.abbreviation,t.slug].map(norm).filter(Boolean);
       const exact=sourceTeams.find(t=>getNames(t).some(n=>aliases.includes(n)));
-      const team=exact||sourceTeams.find(t=>{
+      const team=exact||(strictMatch.has(target)?null:sourceTeams.find(t=>{
         const names=getNames(t);
         return aliases.some(a=>names.some(n=>n===a||n.startsWith(a+' ')||a.startsWith(n+' ')));
-      });
+      }));
       if(!team?.id)continue;
       try{
         const roster=await fetchJson(ESPN_BASE+'/sports/soccer/'+league+'/teams/'+encodeURIComponent(String(team.id))+'/roster?limit=500',20000);
