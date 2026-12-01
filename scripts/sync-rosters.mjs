@@ -342,7 +342,7 @@ async function sportsDbFetchJson(url,ms=12000){
     const timer=setTimeout(()=>controller.abort(),ms);
     try{
       const res=await fetch(url,{
-        headers:{'User-Agent:':'Mozilla/5.0 Jornada90 roster sync','Accept':'application/json,text/plain,*/*'},
+        headers:{'User-Agent':'Mozilla/5.0 Jornada90 roster sync','Accept':'application/json,text/plain,*/*'},
         redirect:'follow',
         signal:controller.signal
       });
@@ -465,7 +465,7 @@ console.log('Fallback TheSportsDB: '+pending.length+' times');
 for(const name of pending){
   const hit=await sportsDbRoster(name);
   if(hit&&hit.players.length){
-    next[name]={...hit,fetchedAt:new Date().toISOString()};
+    next[name]={...hit,fetchedAt:hit.fetchedAt||new Date().toISOString()};
     console.log('FALLBACK '+name+' | '+hit.players.length+' jogadores');
   }else console.warn('SEM ELENCO '+name);
 }

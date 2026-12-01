@@ -56,7 +56,7 @@ jobs:
         uses: actions/cache@v5
         with:
           path: data/rosters.json
-          key: j90-release-rosters-\${{ hashFiles('index.html') }}-\${{ github.run_id }}
+          key: j90-release-rosters-${{ hashFiles('index.html') }}-${{ github.run_id }}
           restore-keys: |
             j90-release-rosters-
 
@@ -67,7 +67,7 @@ jobs:
         uses: actions/cache/save@v5
         with:
           path: data/rosters.json
-          key: j90-release-rosters-\${{ hashFiles('index.html') }}-\${{ github.run_id }}
+          key: j90-release-rosters-${{ hashFiles('index.html') }}-${{ github.run_id }}
 
 
       - name: Generate offline content pack
