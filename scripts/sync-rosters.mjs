@@ -305,7 +305,7 @@ async function addEspnLeague(map,league,gameNames){
     for(const target of gameNames){
       // A team already resolved from an earlier, higher-priority league must
       // never be overwritten by a similarly named club from another country.
-      if(map.has(norm(target)))continue;
+      if(String(map.get(norm(target))?.source||'').startsWith('ESPN '))continue;
       const aliases=candidateNames(target).map(norm);
       const getNames=t=>[t.displayName,t.name,t.shortDisplayName,t.abbreviation,t.slug].map(norm).filter(Boolean);
       const exact=sourceTeams.find(t=>getNames(t).some(n=>aliases.includes(n)));
@@ -356,7 +356,7 @@ function findStatic(map,name){
 }
 let sportsDbLastRequestAt=0;
 async function sportsDbFetchJson(url,ms=12000){
-  const minInterval=2500;
+  const minInterval=4000;
   for(let attempt=0;attempt<4;attempt++){
     const wait=minInterval-(Date.now()-sportsDbLastRequestAt);
     if(wait>0)await sleep(wait);
@@ -429,12 +429,13 @@ if(existsSync(OUT)){
     const cached=JSON.parse(readFileSync(OUT,'utf8'));
     let restored=0;
     for(const [name,record] of Object.entries(cached||{})){
+      if(!teams.includes(name))continue;
       const players=Array.isArray(record?.players)?record.players:[];
       const fetchedAt=Date.parse(record?.fetchedAt||'');
       if(players.length<8||!Number.isFinite(fetchedAt)||Date.now()-fetchedAt>CACHE_MAX_AGE_MS)continue;
       staticMap.set(norm(name),{
         ...record,
-        source:'cache: '+String(record.source||'previous build'),
+        source:'cache: '+String(record.source||'previous build').replace(/^(cache:\s*)+/i,''),
         sourceName:String(record.sourceName||name),
         players
       });
@@ -465,11 +466,17 @@ try{addBrazilOvr(staticMap,await fetchText(BR_OVR,30000));}
 catch(e){console.warn('BR-OVR 2026 indisponível: '+e.message);}
 
 const brazilAndLatam=new Set(['Figueirense','Paysandu','Volta Redonda','Ypiranga','Botafogo-SP','Ferroviária','São Bernardo','Confiança','Londrina','Aparecidense','Coritiba','Goiás','Ceará','Vila Nova','Avaí','Chapecoense','Sport','Novorizontino','Operário-PR','América-MG','Flamengo','Palmeiras','Botafogo','Cruzeiro','Corinthians','São Paulo','Grêmio','Internacional','Atlético-MG','Bahia','River Plate','Boca Juniors','Peñarol','Nacional','Lanús','Racing','Athletico-PR','Fortaleza','Defensa y Justicia','LDU','Toluca']);
-const unresolvedBrazilAndLatam=teams.filter(t=>brazilAndLatam.has(t)&&!findStatic(staticMap,t));
+const unresolvedBrazilAndLatam=teams.filter(t=>{
+  const hit=findStatic(staticMap,t);
+  return brazilAndLatam.has(t)&&(!hit||String(hit.source||'').startsWith('cache:'));
+});
 for(const league of ['bra.1','bra.2','bra.3','arg.1','ecu.1','uru.1','mex.1'])await addEspnLeague(staticMap,league,unresolvedBrazilAndLatam);
 const nationalTeams=new Set(['Brasil','México','Japão','Suíça','Marrocos','Coreia do Sul','Estados Unidos','Senegal','Austrália','Equador','Canadá','Argentina','França','Inglaterra','Espanha','Alemanha','Portugal','Uruguai','Holanda','Itália','Croácia','Bélgica']);
 await addEspnDirectTeams(staticMap,teams.filter(t=>ESPN_DIRECT_TEAMS[t]));
-await addEspnLeague(staticMap,'fifa.world',teams.filter(t=>nationalTeams.has(t)&&!findStatic(staticMap,t)));
+await addEspnLeague(staticMap,'fifa.world',teams.filter(t=>{
+  const hit=findStatic(staticMap,t);
+  return nationalTeams.has(t)&&(!hit||String(hit.source||'').startsWith('cache:'));
+}));
 
 const next={};
 const pending=[];
@@ -477,7 +484,7 @@ for(const name of teams){
   const hit=findStatic(staticMap,name);
   if(hit&&hit.players.length){
     next[name]={...hit,fetchedAt:hit.fetchedAt||new Date().toISOString()};
-    console.log('STATIC '+name+' | '+hit.players.length+' jogadores | '+hit.source);
+    console.log((String(hit.source||'').startsWith('cache:')?'CACHE ':'STATIC ')+name+' | '+hit.players.length+' jogadores | '+hit.source);
   }else pending.push(name);
 }
 console.log('Fallback TheSportsDB: '+pending.length+' times');

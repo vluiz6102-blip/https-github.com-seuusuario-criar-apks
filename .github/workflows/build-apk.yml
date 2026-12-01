@@ -3,7 +3,7 @@ name: Build APK Jornada 90 Manager
 # Roster and soundscape validation build
 
 concurrency:
-  group: jornada90-apk-build
+  group: jornada90-release-pipeline
   cancel-in-progress: false
 
 on:
