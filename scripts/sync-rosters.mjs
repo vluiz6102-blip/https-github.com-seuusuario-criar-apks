@@ -22,6 +22,30 @@ const ESPN_BASE='https://site.api.espn.com/apis/site/v2';
 
 const SKIP=new Set(['Rival FC','United FC']);
 const ALIASES={
+  'Brasil':['Brazil'],
+  'México':['Mexico'],
+  'Japão':['Japan'],
+  'Suíça':['Switzerland'],
+  'Marrocos':['Morocco'],
+  'Coreia do Sul':['South Korea','Korea Republic'],
+  'Estados Unidos':['United States','USA'],
+  'Senegal':['Senegal'],
+  'Austrália':['Australia'],
+  'Equador':['Ecuador'],
+  'Canadá':['Canada'],
+  'Argentina':['Argentina'],
+  'França':['France'],
+  'Inglaterra':['England'],
+  'Espanha':['Spain'],
+  'Alemanha':['Germany'],
+  'Portugal':['Portugal'],
+  'Uruguai':['Uruguay'],
+  'Holanda':['Netherlands','Holland'],
+  'Itália':['Italy'],
+  'Croácia':['Croatia'],
+  'Bélgica':['Belgium'],
+  'Racing':['Racing Club'],
+  'Nacional':['Club Nacional de Football'],
   'Bayern':['Bayern Munich','FC Bayern München'],
   'Leverkusen':['Bayer Leverkusen','Bayer 04 Leverkusen'],
   'Dortmund':['Borussia Dortmund'],
@@ -251,17 +275,21 @@ function espnRosterEntries(payload){
   return out;
 }
 async function addEspnLeague(map,league,gameNames){
+  const strictMatch=new Set(['Racing','Nacional','São Bernardo']);
   try{
     const payload=await fetchJson(ESPN_BASE+'/sports/soccer/'+league+'/teams?limit=100',20000);
     const sourceTeams=espnTeamObjects(payload);
     for(const target of gameNames){
+      // Keep the first ESPN match across leagues; static data can still be
+      // replaced by a fresh ESPN roster, but a later league cannot overwrite it.
+      if(String(map.get(norm(target))?.source||'').startsWith('ESPN '))continue;
       const aliases=candidateNames(target).map(norm);
       const getNames=t=>[t.displayName,t.name,t.shortDisplayName,t.abbreviation,t.slug].map(norm).filter(Boolean);
       const exact=sourceTeams.find(t=>getNames(t).some(n=>aliases.includes(n)));
-      const team=exact||sourceTeams.find(t=>{
+      const team=exact||(strictMatch.has(target)?null:sourceTeams.find(t=>{
         const names=getNames(t);
         return aliases.some(a=>names.some(n=>n===a||n.startsWith(a+' ')||a.startsWith(n+' ')));
-      });
+      }));
       if(!team?.id)continue;
       try{
         const roster=await fetchJson(ESPN_BASE+'/sports/soccer/'+league+'/teams/'+encodeURIComponent(String(team.id))+'/roster?limit=500',20000);
@@ -275,7 +303,7 @@ async function addEspnLeague(map,league,gameNames){
   }catch(e){console.warn('ESPN league '+league+' indisponível: '+String(e?.message||e));}
 }
 function findStatic(map,name){
-  const strict=new Set(['Racing','Nacional']);
+  const strict=new Set(['Racing','Nacional','São Bernardo']);
   const candidates=candidateNames(name).map(norm).filter(Boolean);
   for(const target of candidates){
     const exact=map.get(target);
@@ -303,16 +331,50 @@ function findStatic(map,name){
   hits.sort((a,b)=>a.diff-b.diff||a.key.length-b.key.length);
   return hits[0]?.val||null;
 }
+let sportsDbLastRequestAt=0;
+async function sportsDbFetchJson(url,ms=12000){
+  const minInterval=6000;
+  for(let attempt=0;attempt<4;attempt++){
+    const wait=minInterval-(Date.now()-sportsDbLastRequestAt);
+    if(wait>0)await sleep(wait);
+    sportsDbLastRequestAt=Date.now();
+    const controller=new AbortController();
+    const timer=setTimeout(()=>controller.abort(),ms);
+    try{
+      const res=await fetch(url,{
+        headers:{'User-Agent':'Mozilla/5.0 Jornada90 roster sync','Accept':'application/json,text/plain,*/*'},
+        redirect:'follow',
+        signal:controller.signal
+      });
+      if(res.status===429){
+        if(attempt===3)throw new Error('HTTP 429 após 4 tentativas');
+        const retryAfter=Number(res.headers.get('retry-after'));
+        const delay=Number.isFinite(retryAfter)&&retryAfter>0
+          ?Math.min(60000,Math.max(6000,retryAfter*1000))
+          :Math.min(60000,5000*Math.pow(2,attempt));
+        console.warn('TheSportsDB limitou requisições; nova tentativa em '+Math.ceil(delay/1000)+'s');
+        await sleep(delay);
+        continue;
+      }
+      if(!res.ok)throw new Error('HTTP '+res.status);
+      return await res.json();
+    }finally{
+      clearTimeout(timer);
+    }
+  }
+  throw new Error('TheSportsDB indisponível após tentativas.');
+}
+
 async function sportsDbRoster(name){
   const queries=candidateNames(name);
   for(const q of queries){
     try{
-      const search=await fetchJson('https://www.thesportsdb.com/api/v1/json/123/searchteams.php?t='+encodeURIComponent(q),12000);
+      const search=await sportsDbFetchJson('https://www.thesportsdb.com/api/v1/json/123/searchteams.php?t='+encodeURIComponent(q),12000);
       const teams=Array.isArray(search?.teams)?search.teams:[];
       const team=teams.find(t=>String(t?.strSport||'Soccer').toLowerCase()==='soccer')||teams[0];
       if(!team?.idTeam)continue;
       await sleep(1250);
-      const players=await fetchJson('https://www.thesportsdb.com/api/v1/json/123/lookup_all_players.php?id='+encodeURIComponent(team.idTeam),12000);
+      const players=await sportsDbFetchJson('https://www.thesportsdb.com/api/v1/json/123/lookup_all_players.php?id='+encodeURIComponent(team.idTeam),12000);
       const list=Array.isArray(players?.player)?players.player:[];
       const out=[],seen=new Set();
       for(const p of list){
@@ -321,8 +383,11 @@ async function sportsDbRoster(name){
         const key=norm(display);if(seen.has(key))continue;seen.add(key);
         out.push({name:display,position:String(p?.strPosition||'Jogador'),number:p?.strNumber?String(p.strNumber):null,age:null,nationality:String(p?.strNationality||p?.strCountry||'')});
       }
-      if(out.length>=8)return {source:'TheSportsDB',sourceName:String(team.strTeam||name),players:out};
-    }catch(error){console.warn('fallback '+name+' | '+String(error?.message||error));}
+      if(out.length>=11)return {source:'TheSportsDB',sourceName:String(team.strTeam||name),players:out};
+    }catch(error){
+      console.warn('fallback '+name+' | '+String(error?.message||error));
+      if(/HTTP 429/.test(String(error?.message||error)))return null;
+    }
     await sleep(1250);
   }
   return null;
@@ -351,28 +416,56 @@ try{addBrazilOvr(staticMap,await fetchText(BR_OVR,30000));}
 catch(e){console.warn('BR-OVR 2026 indisponível: '+e.message);}
 
 // Atualização prioritária dos clubes de maior relevância: consulta uma fonte de elenco atualizada mesmo quando o pacote estático já possui dados.
-const criticalTeams=['PSG','Barcelona','Real Madrid','Manchester City','Liverpool','Bayern','Arsenal','Inter','Milan','Chelsea','Tottenham','Atlético de Madrid','Benfica','Porto','Sporting'];
-for(const league of ['eng.1','esp.1','deu.1','fra.1','ita.1','por.1'])await addEspnLeague(staticMap,league,teams.filter(t=>criticalTeams.includes(t)));
+const criticalTeams=['PSG','Barcelona','Real Madrid','Manchester City','Liverpool','Bayern','Arsenal','Inter','Milan','Chelsea','Tottenham','Atlético de Madrid','Benfica','Porto','Sporting','Ajax'];
+for(const league of ['eng.1','esp.1','ger.1','fra.1','ita.1','por.1','ned.1'])await addEspnLeague(staticMap,league,teams.filter(t=>criticalTeams.includes(t)));
 const brazilAndLatam=new Set(['Figueirense','Paysandu','Volta Redonda','Ypiranga','Botafogo-SP','Ferroviária','São Bernardo','Confiança','Londrina','Aparecidense','Coritiba','Goiás','Ceará','Vila Nova','Avaí','Chapecoense','Sport','Novorizontino','Operário-PR','América-MG','Flamengo','Palmeiras','Botafogo','Cruzeiro','Corinthians','São Paulo','Grêmio','Internacional','Atlético-MG','Bahia','River Plate','Boca Juniors','Peñarol','Nacional','Lanús','Racing','Athletico-PR','Fortaleza','Defensa y Justicia','LDU','Toluca']);
 const unresolvedBrazilAndLatam=teams.filter(t=>brazilAndLatam.has(t)&&!findStatic(staticMap,t));
 for(const league of ['bra.1','bra.2','bra.3','arg.1','ecu.1','uru.1','mex.1'])await addEspnLeague(staticMap,league,unresolvedBrazilAndLatam);
 const nationalTeams=new Set(['Brasil','México','Japão','Suíça','Marrocos','Coreia do Sul','Estados Unidos','Senegal','Austrália','Equador','Canadá','Argentina','França','Inglaterra','Espanha','Alemanha','Portugal','Uruguai','Holanda','Itália','Croácia','Bélgica']);
 await addEspnLeague(staticMap,'fifa.world',teams.filter(t=>nationalTeams.has(t)));
 
+const cacheKeys=new Set();
+const CACHE_MAX_AGE_MS=14*24*60*60*1000;
+if(existsSync(OUT)){
+  try{
+    const cached=JSON.parse(readFileSync(OUT,'utf8'));
+    let restored=0;
+    for(const [name,record] of Object.entries(cached||{})){
+      if(!teams.includes(name))continue;
+      const players=Array.isArray(record?.players)?record.players:[];
+      const fetchedAt=Date.parse(record?.fetchedAt||'');
+      if(players.length<11||!Number.isFinite(fetchedAt)||Date.now()-fetchedAt>CACHE_MAX_AGE_MS)continue;
+      if(!findStatic(staticMap,name)){
+        staticMap.set(norm(name),{
+          ...record,
+          source:String(record.source||'cached roster'),
+          sourceName:String(record.sourceName||name),
+          players
+        });
+        cacheKeys.add(norm(name));
+        restored++;
+      }
+    }
+    if(restored)console.log('Cache de elencos restaurado: '+restored+' times');
+  }catch(e){
+    console.warn('Cache de elencos inválido, reconstruindo do zero: '+e.message);
+  }
+}
+
 const next={};
 const pending=[];
 for(const name of teams){
   const hit=findStatic(staticMap,name);
   if(hit&&hit.players.length){
-    next[name]={...hit,fetchedAt:new Date().toISOString()};
-    console.log('STATIC '+name+' | '+hit.players.length+' jogadores | '+hit.source);
+    next[name]={...hit,fetchedAt:hit.fetchedAt||new Date().toISOString()};
+    console.log((cacheKeys.has(norm(name))?'CACHE ':'STATIC ')+name+' | '+hit.players.length+' jogadores | '+hit.source);
   }else pending.push(name);
 }
 console.log('Fallback TheSportsDB: '+pending.length+' times');
 for(const name of pending){
   const hit=await sportsDbRoster(name);
   if(hit&&hit.players.length){
-    next[name]={...hit,fetchedAt:new Date().toISOString()};
+    next[name]={...hit,fetchedAt:hit.fetchedAt||new Date().toISOString()};
     console.log('FALLBACK '+name+' | '+hit.players.length+' jogadores');
   }else console.warn('SEM ELENCO '+name);
 }
