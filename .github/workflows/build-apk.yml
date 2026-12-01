@@ -3,8 +3,8 @@ name: Build APK Jornada 90 Manager
 # Roster and soundscape validation build
 
 concurrency:
-  group: jornada90-apk-build
-  cancel-in-progress: true
+  group: jornada90-release-pipeline
+  cancel-in-progress: false
 
 on:
   workflow_dispatch:
@@ -71,8 +71,23 @@ jobs:
       - name: Importar e converter áudios reais
         run: npm run audio:import
 
+      - name: Restaurar cache recente de elencos
+        uses: actions/cache@v5
+        with:
+          path: data/rosters.json
+          key: j90-release-rosters-\${{ hashFiles('index.html') }}-\${{ github.run_id }}
+          restore-keys: |
+            j90-release-rosters-
+
       - name: Sincronizar elencos reais dos times
         run: npm run data:rosters
+      - name: Salvar cache parcial de elencos
+        if: always() && hashFiles('data/rosters.json') != ''
+        uses: actions/cache/save@v5
+        with:
+          path: data/rosters.json
+          key: j90-release-rosters-\${{ hashFiles('index.html') }}-\${{ github.run_id }}
+
 
       - name: Varredura estrutural do projeto
         run: npm run quality:scan

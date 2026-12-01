@@ -1,5 +1,9 @@
 name: Jornada 90 Release Gate
 
+concurrency:
+  group: jornada90-release-pipeline
+  cancel-in-progress: false
+
 on:
   workflow_dispatch:
   push:
@@ -48,8 +52,23 @@ jobs:
       - name: Install Python image dependency
         run: python -m pip install --upgrade Pillow
 
+      - name: Restaurar cache recente de elencos
+        uses: actions/cache@v5
+        with:
+          path: data/rosters.json
+          key: j90-release-rosters-\${{ hashFiles('index.html') }}-\${{ github.run_id }}
+          restore-keys: |
+            j90-release-rosters-
+
       - name: Synchronize rosters
         run: npm run data:rosters
+      - name: Salvar cache parcial de elencos
+        if: always() && hashFiles('data/rosters.json') != ''
+        uses: actions/cache/save@v5
+        with:
+          path: data/rosters.json
+          key: j90-release-rosters-\${{ hashFiles('index.html') }}-\${{ github.run_id }}
+
 
       - name: Generate offline content pack
         env:
